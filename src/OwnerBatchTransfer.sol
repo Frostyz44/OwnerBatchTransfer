@@ -8,8 +8,6 @@ import "@openzeppelin/contracts/token/ERC721/IERC721.sol";
 
 /// @notice Sends several ERC-721 tokens of the caller, all of one collection, to one address in one transaction.
 contract OwnerBatchTransfer is Ownable2Step {
-    /// @notice The only EIP-7702 wallet code that may call send().
-    address public immutable walletDelegate;
     bool public stopped;
 
     event Stopped();
@@ -24,9 +22,7 @@ contract OwnerBatchTransfer is Ownable2Step {
     error ETHNotSent();
     error NotTokenOwner(uint256 tokenId);
 
-    constructor(address owner_, address walletDelegate_) Ownable(owner_) {
-        walletDelegate = walletDelegate_;
-    }
+    constructor(address owner_) Ownable(owner_) {}
 
     /// @notice Stops send() permanently.
     function stop() external onlyOwner {
@@ -64,16 +60,12 @@ contract OwnerBatchTransfer is Ownable2Step {
     function send(IERC721 collection, address to, uint256[] calldata tokenIds) external {
         if (stopped) revert ContractStopped();
         if (to == address(0)) revert ZeroRecipient();
-        if (msg.sender != tx.origin || !_isWallet(msg.sender)) revert NotWallet();
+        // Wallets without code only: no contracts, no EIP-7702 smart accounts.
+        if (msg.sender != tx.origin || msg.sender.code.length != 0) revert NotWallet();
         for (uint256 i = 0; i < tokenIds.length; ++i) {
             uint256 tokenId = tokenIds[i];
             if (collection.ownerOf(tokenId) != msg.sender) revert NotTokenOwner(tokenId);
             collection.safeTransferFrom(msg.sender, to, tokenId);
         }
-    }
-
-    /// @dev No code, or an EIP-7702 delegation to walletDelegate.
-    function _isWallet(address account) private view returns (bool) {
-        return account.code.length == 0 || account.codehash == keccak256(abi.encodePacked(hex"ef0100", walletDelegate));
     }
 }

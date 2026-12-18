@@ -2,12 +2,11 @@ import { ethers, network } from "hardhat";
 
 /** Deterministic deployment proxy, at the same address on every chain: anyone can call it, the result depends only on salt and code. */
 export const FACTORY = "0x4e59b44847b379578588920cA78FbF26c0B4956C";
-export const METAMASK_DELEGATE = "0x63c0c19a282a1b52b07dd5a65b58948a07dae32b";
 export const SALT = ethers.ZeroHash;
 
 export async function plan(owner: string) {
   const factory = await ethers.getContractFactory("OwnerBatchTransfer");
-  const { data } = await factory.getDeployTransaction(ethers.getAddress(owner), METAMASK_DELEGATE);
+  const { data } = await factory.getDeployTransaction(ethers.getAddress(owner));
   return { initCode: data, address: ethers.getCreate2Address(FACTORY, SALT, ethers.keccak256(data)) };
 }
 

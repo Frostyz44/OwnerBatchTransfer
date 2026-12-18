@@ -3,7 +3,7 @@ import type { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signer
 import { ethers, network } from "hardhat";
 
 const METAMASK = "0x63c0c19a282a1b52b07dd5a65b58948a07dae32b";
-const deploy = (admin: HardhatEthersSigner) => ethers.deployContract("OwnerBatchTransfer", [admin.address, METAMASK]);
+const deploy = (admin: HardhatEthersSigner) => ethers.deployContract("OwnerBatchTransfer", [admin.address]);
 const deployFor = async (admin: HardhatEthersSigner, multisig: any) => {
   const batch = await deploy(admin);
   await multisig.set(await batch.getAddress(), false);
@@ -112,17 +112,15 @@ describe("OwnerBatchTransfer", () => {
     expect(await koda.ownerOf(3)).to.equal(owner.address);
   });
 
-  it("serves a wallet without code or with the one known wallet code, and no other", async () => {
+  it("serves a wallet without code and refuses every wallet with code, MetaMask smart accounts included", async () => {
     const { owner, friend, batch, koda } = await setup();
     const unknown = await (await ethers.deployContract("MockDelegate")).getAddress();
     const set = (code: string) => network.provider.send("hardhat_setCode", [owner.address, code]);
     try {
-      for (const code of ["0xef0100" + unknown.slice(2), "0x00", "0x60006000fd"]) {
+      for (const code of ["0xef0100" + METAMASK.slice(2), "0xef0100" + unknown.slice(2), "0x00", "0x60006000fd"]) {
         await set(code);
         await expect(batch.connect(owner).send.staticCall(koda, friend.address, [1])).to.be.revertedWithCustomError(batch, "NotWallet");
       }
-      await set("0xef0100" + METAMASK.slice(2));
-      await batch.connect(owner).send.staticCall(koda, friend.address, [1]);
     } finally {
       await set("0x");
     }
@@ -384,10 +382,10 @@ describe("OwnerBatchTransfer", () => {
 
   it("belongs to the owner named at deployment, not to the deployer, and changes hands only when the new admin accepts", async () => {
     const { owner, stranger, admin, batch, koda } = await setup();
-    const deployed = await ethers.deployContract("OwnerBatchTransfer", [admin.address, METAMASK], stranger);
+    const deployed = await ethers.deployContract("OwnerBatchTransfer", [admin.address], stranger);
     expect(await deployed.owner()).to.equal(admin.address);
     await expect(deployed.connect(stranger).stop()).to.be.revertedWithCustomError(batch, "OwnableUnauthorizedAccount");
-    await expect(ethers.deployContract("OwnerBatchTransfer", [ethers.ZeroAddress, METAMASK])).to.be.revertedWithCustomError(batch, "OwnableInvalidOwner");
+    await expect(ethers.deployContract("OwnerBatchTransfer", [ethers.ZeroAddress])).to.be.revertedWithCustomError(batch, "OwnableInvalidOwner");
 
     await expect(batch.connect(stranger).transferOwnership(stranger.address)).to.be.revertedWithCustomError(batch, "OwnableUnauthorizedAccount");
     await batch.connect(admin).transferOwnership(stranger.address);
@@ -408,7 +406,7 @@ describe("OwnerBatchTransfer", () => {
     expect(batch.interface.fragments.filter((f) => f.type === "function").map((f) => f.format()).sort()).to.deep.equal([
       "acceptOwnership()", "owner()", "pendingOwner()", "renounceOwnership()", "rescue(address,address,uint256)",
       "rescueERC20(address,address)", "rescueETH(address)", "send(address,address,uint256[])",
-      "stop()", "stopped()", "transferOwnership(address)", "walletDelegate()",
+      "stop()", "stopped()", "transferOwnership(address)",
     ]);
 
     const code = ethers.getBytes(await ethers.provider.getCode(at));

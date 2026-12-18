@@ -44,7 +44,7 @@ const revertData = async (call: Promise<unknown>): Promise<string> => {
 
   async function setup() {
     const [sender, friend, stranger, admin] = await ethers.getSigners();
-    const batch = await ethers.deployContract("OwnerBatchTransfer", [admin.address, METAMASK]);
+    const batch = await ethers.deployContract("OwnerBatchTransfer", [admin.address]);
     const at = await batch.getAddress();
     const items = [[KODA, 1613], [KODA, 3511], [EXPANDED, 70958], [OTHERDEED, 1]].map(([collection, tokenId]) => ({ collection: collection as string, tokenId: tokenId as number }));
     for (const { collection, tokenId } of items) {
@@ -145,13 +145,12 @@ const revertData = async (call: Promise<unknown>): Promise<string> => {
     const contract = await deploy(admin.address);
     expect(await contract.getAddress()).to.equal(address);
     expect(await contract.owner()).to.equal(admin.address);
-    expect(await contract.walletDelegate()).to.equal(ethers.getAddress(METAMASK));
     for (const caller of [deployer, stranger]) await expect(contract.connect(caller).stop()).to.be.revertedWithCustomError(contract, "OwnableUnauthorizedAccount");
     await expect(stranger.sendTransaction({ to: FACTORY, data: ethers.concat([SALT, initCode]) })).to.be.reverted;
     await contract.connect(admin).stop();
   });
 
-  it("serves a MetaMask smart account (EIP-7702), but no contract: those cannot pass a Koda on today and cannot through here", async () => {
+  it("refuses a MetaMask smart account and a contract, also once the list allows it", async () => {
     const { sender, friend, batch, at } = await setup();
     await allow(at);
     const koda = new ethers.Contract(KODA, NFT, sender);
@@ -159,7 +158,7 @@ const revertData = async (call: Promise<unknown>): Promise<string> => {
     await koda.transferFrom(sender.address, smart.address, 3511);
     await (koda.connect(smart) as typeof koda).setApprovalForAll(at, true);
     await network.provider.send("hardhat_setCode", [smart.address, "0xef010063c0c19a282a1b52b07dd5a65b58948a07dae32b"]);
-    expect(await revertData(batch.connect(smart).send.staticCall(KODA, friend.address, [3511]))).to.equal("ok");
+    await expect(batch.connect(smart).send.staticCall(KODA, friend.address, [3511])).to.be.revertedWithCustomError(batch, "NotWallet");
 
     const escrow = await ethers.deployContract("MockEscrow");
     await koda.transferFrom(sender.address, await escrow.getAddress(), 1613);
