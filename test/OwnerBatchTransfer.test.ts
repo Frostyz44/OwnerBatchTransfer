@@ -240,6 +240,43 @@ describe("OwnerBatchTransfer", () => {
     expect(await careless.ownerOf(5)).to.equal(owner.address);
   });
 
+  it("gives back ETH that was forced onto it, also after a stop, and only through the owner", async () => {
+    const { owner, stranger, admin, batch, at } = await setup();
+    await ethers.deployContract("MockForcedEth", [at], { value: 5n });
+    for (const caller of [owner, stranger]) await expect(batch.connect(caller).rescueETH(caller.address)).to.be.revertedWithCustomError(batch, "OwnableUnauthorizedAccount");
+    await expect(batch.connect(admin).rescueETH(ethers.ZeroAddress)).to.be.revertedWithCustomError(batch, "ZeroRecipient");
+    await expect(batch.connect(admin).rescueETH(await (await ethers.deployContract("MockNoReceiver")).getAddress())).to.be.revertedWithCustomError(batch, "ETHNotSent");
+    expect(await ethers.provider.getBalance(at)).to.equal(5n);
+
+    await batch.connect(admin).stop();
+    await expect(batch.connect(admin).rescueETH(owner.address)).to.changeEtherBalances([at, owner], [-5n, 5n]);
+  });
+
+  it("gives back coins sent to it by mistake and leaves the coins of a user alone, whatever was approved", async () => {
+    const { owner, stranger, admin, batch, at, more: [coin] } = await setup(["MockCoin"]);
+    const token = await coin.getAddress();
+    await coin.mint(at, 40);
+    await coin.mint(owner.address, 1000);
+    await coin.connect(owner).approve(at, ethers.MaxUint256);
+    for (const caller of [owner, stranger]) await expect(batch.connect(caller).rescueERC20(token, caller.address)).to.be.revertedWithCustomError(batch, "OwnableUnauthorizedAccount");
+    await expect(batch.connect(admin).rescueERC20(token, ethers.ZeroAddress)).to.be.revertedWithCustomError(batch, "ZeroRecipient");
+
+    await expect(batch.connect(admin).rescueERC20(token, stranger.address)).to.emit(batch, "RescuedERC20").withArgs(token, stranger.address, 40);
+    await batch.connect(admin).rescueERC20(token, admin.address);
+    await coin.mint(at, 7);
+    await batch.connect(admin).stop();
+    await batch.connect(admin).rescueERC20(token, stranger.address);
+    expect(await coin.balanceOf(stranger.address)).to.equal(47);
+    expect(await coin.balanceOf(admin.address)).to.equal(0);
+    expect(await coin.balanceOf(owner.address)).to.equal(1000);
+  });
+
+  it("gives the owner no way to a user's NFT through the coin rescue", async () => {
+    const { owner, admin, batch, koda, deed } = await setup();
+    for (const nft of [koda, deed]) await expect(batch.connect(admin).rescueERC20(nft, admin.address)).to.be.reverted;
+    for (const id of [1, 2, 3]) expect(await koda.ownerOf(id)).to.equal(owner.address);
+  });
+
   it("keeps nothing for itself: after a batch every token is with the recipient", async () => {
     const { owner, friend, batch, koda, deed, at } = await setup();
     await batch.connect(owner).send(koda, friend.address, [1, 2, 3]);
@@ -364,7 +401,8 @@ describe("OwnerBatchTransfer", () => {
   it("has no function but send, stop, rescue and the handover, and no way to run other code, create contracts or destroy itself", async () => {
     const { batch, at, owner } = await setup();
     expect(batch.interface.fragments.filter((f) => f.type === "function").map((f) => f.format()).sort()).to.deep.equal([
-      "acceptOwnership()", "owner()", "pendingOwner()", "renounceOwnership()", "rescue(address,address,uint256)", "send(address,address,uint256[])",
+      "acceptOwnership()", "owner()", "pendingOwner()", "renounceOwnership()", "rescue(address,address,uint256)",
+      "rescueERC20(address,address)", "rescueETH(address)", "send(address,address,uint256[])",
       "stop()", "stopped()", "transferOwnership(address)", "walletDelegate()",
     ]);
 

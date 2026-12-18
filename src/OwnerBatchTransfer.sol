@@ -2,6 +2,8 @@
 pragma solidity 0.8.34;
 
 import "@openzeppelin/contracts/access/Ownable2Step.sol";
+import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import "@openzeppelin/contracts/token/ERC721/IERC721.sol";
 
 /// @notice Sends several ERC-721 tokens of the caller, all of one collection, to one address in one transaction.
@@ -12,11 +14,14 @@ contract OwnerBatchTransfer is Ownable2Step {
 
     event Stopped();
     event Rescued(address indexed collection, uint256 indexed tokenId, address indexed to);
+    event RescuedERC20(address indexed token, address indexed to, uint256 amount);
+    event RescuedETH(address indexed to, uint256 amount);
 
     error ZeroRecipient();
     error ContractStopped();
     error NotWallet();
     error NotStranded(uint256 tokenId);
+    error ETHNotSent();
     error NotTokenOwner(uint256 tokenId);
 
     constructor(address walletDelegate_) Ownable(msg.sender) {
@@ -35,6 +40,23 @@ contract OwnerBatchTransfer is Ownable2Step {
         if (collection.ownerOf(tokenId) != address(this)) revert NotStranded(tokenId);
         emit Rescued(address(collection), tokenId, to);
         collection.transferFrom(address(this), to, tokenId);
+    }
+
+    /// @notice Sends all of an ERC-20 token this contract holds to an address.
+    function rescueERC20(IERC20 token, address to) external onlyOwner {
+        if (to == address(0)) revert ZeroRecipient();
+        uint256 amount = token.balanceOf(address(this));
+        emit RescuedERC20(address(token), to, amount);
+        SafeERC20.safeTransfer(token, to, amount);
+    }
+
+    /// @notice Sends all ETH this contract holds to an address.
+    function rescueETH(address to) external onlyOwner {
+        if (to == address(0)) revert ZeroRecipient();
+        uint256 amount = address(this).balance;
+        emit RescuedETH(to, amount);
+        (bool sent, ) = to.call{value: amount}("");
+        if (!sent) revert ETHNotSent();
     }
 
     /// @notice Sends the tokens to one address, all or none.
