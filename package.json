@@ -6,7 +6,8 @@
   "scripts": {
     "compile": "hardhat compile",
     "test": "hardhat test test/OwnerBatchTransfer.test.ts",
-    "test:fork": "hardhat test test/OwnerBatchTransfer.fork.test.ts"
+    "test:fork": "hardhat test test/OwnerBatchTransfer.fork.test.ts",
+    "deploy": "hardhat run scripts/ownerbatchtransfer-deploy.ts --network target"
   },
   "devDependencies": {
     "@nomicfoundation/hardhat-chai-matchers": "2.1.0",

@@ -3,7 +3,7 @@ import type { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signer
 import { ethers, network } from "hardhat";
 
 const METAMASK = "0x63c0c19a282a1b52b07dd5a65b58948a07dae32b";
-const deploy = (admin: HardhatEthersSigner) => ethers.deployContract("OwnerBatchTransfer", [METAMASK], admin);
+const deploy = (admin: HardhatEthersSigner) => ethers.deployContract("OwnerBatchTransfer", [admin.address, METAMASK]);
 const deployFor = async (admin: HardhatEthersSigner, multisig: any) => {
   const batch = await deploy(admin);
   await multisig.set(await batch.getAddress(), false);
@@ -382,8 +382,13 @@ describe("OwnerBatchTransfer", () => {
     expect(await koda.isApprovedForAll(owner.address, at)).to.equal(true);
   });
 
-  it("belongs to its deployer, and changes hands only when the new admin accepts", async () => {
+  it("belongs to the owner named at deployment, not to the deployer, and changes hands only when the new admin accepts", async () => {
     const { owner, stranger, admin, batch, koda } = await setup();
+    const deployed = await ethers.deployContract("OwnerBatchTransfer", [admin.address, METAMASK], stranger);
+    expect(await deployed.owner()).to.equal(admin.address);
+    await expect(deployed.connect(stranger).stop()).to.be.revertedWithCustomError(batch, "OwnableUnauthorizedAccount");
+    await expect(ethers.deployContract("OwnerBatchTransfer", [ethers.ZeroAddress, METAMASK])).to.be.revertedWithCustomError(batch, "OwnableInvalidOwner");
+
     await expect(batch.connect(stranger).transferOwnership(stranger.address)).to.be.revertedWithCustomError(batch, "OwnableUnauthorizedAccount");
     await batch.connect(admin).transferOwnership(stranger.address);
     await expect(batch.connect(stranger).stop()).to.be.revertedWithCustomError(batch, "OwnableUnauthorizedAccount");

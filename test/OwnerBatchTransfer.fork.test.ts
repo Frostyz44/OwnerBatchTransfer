@@ -1,6 +1,8 @@
 import { expect } from "chai";
 import { ethers, network } from "hardhat";
 
+import { deploy, FACTORY, plan, SALT } from "../scripts/ownerbatchtransfer-deploy";
+
 /** Mainnet fork with the real transfer validator. Skipped without ETH_MAINNET_RPC or ALCHEMY_API_KEY. */
 const ALCHEMY_KEY = process.env.ALCHEMY_API_KEY;
 const RPC = process.env.ETH_MAINNET_RPC || (ALCHEMY_KEY ? `https://eth-mainnet.g.alchemy.com/v2/${ALCHEMY_KEY}` : "");
@@ -42,7 +44,7 @@ const revertData = async (call: Promise<unknown>): Promise<string> => {
 
   async function setup() {
     const [sender, friend, stranger, admin] = await ethers.getSigners();
-    const batch = await ethers.deployContract("OwnerBatchTransfer", [METAMASK], admin);
+    const batch = await ethers.deployContract("OwnerBatchTransfer", [admin.address, METAMASK]);
     const at = await batch.getAddress();
     const items = [[KODA, 1613], [KODA, 3511], [EXPANDED, 70958], [OTHERDEED, 1]].map(([collection, tokenId]) => ({ collection: collection as string, tokenId: tokenId as number }));
     for (const { collection, tokenId } of items) {
@@ -132,6 +134,21 @@ const revertData = async (call: Promise<unknown>): Promise<string> => {
     await network.provider.send("hardhat_setCode", [wallet.address, "0xef0100" + delegate.slice(2)]);
     await expect((koda.connect(wallet) as typeof koda).transferFrom.staticCall(wallet.address, friend.address, 3511)).to.be.reverted;
     await expect(batch.connect(wallet).send.staticCall(KODA, friend.address, [3511])).to.be.revertedWithCustomError(batch, "NotWallet");
+  });
+
+  it("lands at the planned address with the named owner, whoever deploys it through the factory", async () => {
+    const [deployer, , stranger, admin] = await ethers.getSigners();
+    const { address, initCode } = await plan(admin.address);
+    expect((await plan(stranger.address)).address).not.to.equal(address);
+
+    await stranger.sendTransaction({ to: FACTORY, data: ethers.concat([SALT, initCode]) });
+    const contract = await deploy(admin.address);
+    expect(await contract.getAddress()).to.equal(address);
+    expect(await contract.owner()).to.equal(admin.address);
+    expect(await contract.walletDelegate()).to.equal(ethers.getAddress(METAMASK));
+    for (const caller of [deployer, stranger]) await expect(contract.connect(caller).stop()).to.be.revertedWithCustomError(contract, "OwnableUnauthorizedAccount");
+    await expect(stranger.sendTransaction({ to: FACTORY, data: ethers.concat([SALT, initCode]) })).to.be.reverted;
+    await contract.connect(admin).stop();
   });
 
   it("serves a MetaMask smart account (EIP-7702), but no contract: those cannot pass a Koda on today and cannot through here", async () => {

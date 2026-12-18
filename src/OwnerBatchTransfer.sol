@@ -24,7 +24,7 @@ contract OwnerBatchTransfer is Ownable2Step {
     error ETHNotSent();
     error NotTokenOwner(uint256 tokenId);
 
-    constructor(address walletDelegate_) Ownable(msg.sender) {
+    constructor(address owner_, address walletDelegate_) Ownable(owner_) {
         walletDelegate = walletDelegate_;
     }
 
