@@ -1,22 +1,30 @@
 import { expect } from "chai";
+import type { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
 import { ethers, network } from "hardhat";
 
 const METAMASK = "0x63c0c19a282a1b52b07dd5a65b58948a07dae32b";
-const deploy = (guardian: string) => ethers.deployContract("OwnerBatchTransfer", [guardian, METAMASK]);
+const deploy = (admin: HardhatEthersSigner) => ethers.deployContract("OwnerBatchTransfer", [METAMASK], admin);
+const deployFor = async (admin: HardhatEthersSigner, multisig: any) => {
+  const batch = await deploy(admin);
+  await multisig.set(await batch.getAddress(), false);
+  await batch.connect(admin).transferOwnership(await multisig.getAddress());
+  await multisig.accept();
+  return batch;
+};
 
 describe("OwnerBatchTransfer", () => {
   async function setup(extra: string[] = []) {
-    const [owner, friend, stranger, guardian] = await ethers.getSigners();
+    const [owner, friend, stranger, admin] = await ethers.getSigners();
     const koda = await ethers.deployContract("MockNFT");
     const deed = await ethers.deployContract("MockNFT");
     const more = await Promise.all(extra.map((name) => ethers.deployContract(name)));
-    const batch = await deploy(guardian.address);
+    const batch = await deploy(admin);
     for (const id of [1, 2, 3]) await koda.mint(owner.address, id);
     await deed.mint(owner.address, 7);
     const at = await batch.getAddress();
     await koda.connect(owner).setApprovalForAll(at, true);
     await deed.connect(owner).setApprovalForAll(at, true);
-    return { owner, friend, stranger, guardian, batch, koda, deed, at, more: more as any[] };
+    return { owner, friend, stranger, admin, batch, koda, deed, at, more: more as any[] };
   }
 
   it("sends several tokens of any collection to one address in one call", async () => {
@@ -33,7 +41,7 @@ describe("OwnerBatchTransfer", () => {
   it("never lets anyone else use the owner's approval", async () => {
     const { owner, stranger, batch, koda } = await setup();
     await expect(batch.connect(stranger).send(koda, stranger.address, [1]))
-      .to.be.revertedWithCustomError(batch, "NotOwner").withArgs(1);
+      .to.be.revertedWithCustomError(batch, "NotTokenOwner").withArgs(1);
     expect(await koda.ownerOf(1)).to.equal(owner.address);
   });
 
@@ -42,7 +50,7 @@ describe("OwnerBatchTransfer", () => {
     await careless.mint(owner.address, 5);
     await careless.connect(owner).setApprovalForAll(at, true);
 
-    await expect(batch.connect(stranger).send(careless, stranger.address, [5])).to.be.revertedWithCustomError(batch, "NotOwner");
+    await expect(batch.connect(stranger).send(careless, stranger.address, [5])).to.be.revertedWithCustomError(batch, "NotTokenOwner");
     expect(await careless.ownerOf(5)).to.equal(owner.address);
   });
 
@@ -59,14 +67,14 @@ describe("OwnerBatchTransfer", () => {
   it("sends all or nothing", async () => {
     const { owner, friend, stranger, batch, koda } = await setup();
     await koda.mint(stranger.address, 9);
-    await expect(batch.connect(owner).send(koda, friend.address, [1, 9])).to.be.revertedWithCustomError(batch, "NotOwner");
+    await expect(batch.connect(owner).send(koda, friend.address, [1, 9])).to.be.revertedWithCustomError(batch, "NotTokenOwner");
     expect(await koda.ownerOf(1)).to.equal(owner.address);
   });
 
   it("refuses the same token twice, a missing approval, the zero address, a receiver that takes no tokens and an address without code", async () => {
     const { owner, friend, stranger, batch, koda, deed, at } = await setup();
     const none = await ethers.deployContract("MockNoReceiver");
-    await expect(batch.connect(owner).send(koda, friend.address, [1, 1])).to.be.revertedWithCustomError(batch, "NotOwner");
+    await expect(batch.connect(owner).send(koda, friend.address, [1, 1])).to.be.revertedWithCustomError(batch, "NotTokenOwner");
     await expect(batch.connect(owner).send(koda, ethers.ZeroAddress, [1])).to.be.revertedWithCustomError(batch, "ZeroRecipient");
     await expect(batch.connect(owner).send(koda, await none.getAddress(), [1])).to.be.revertedWithCustomError(koda, "ERC721InvalidReceiver");
     await expect(batch.connect(owner).send(stranger.address, friend.address, [1])).to.be.reverted;
@@ -127,14 +135,14 @@ describe("OwnerBatchTransfer", () => {
     await koda.connect(friend).setApprovalForAll(at, true);
     await koda.connect(owner).transferFrom(owner.address, friend.address, 1);
 
-    await expect(batch.connect(owner).send(koda, owner.address, [1])).to.be.revertedWithCustomError(batch, "NotOwner");
+    await expect(batch.connect(owner).send(koda, owner.address, [1])).to.be.revertedWithCustomError(batch, "NotTokenOwner");
     expect(await koda.ownerOf(1)).to.equal(friend.address);
   });
 
   it("works for the owner only, not for an operator the owner approved on the collection", async () => {
     const { owner, stranger, batch, koda } = await setup();
     await koda.connect(owner).setApprovalForAll(stranger.address, true);
-    await expect(batch.connect(stranger).send(koda, stranger.address, [1])).to.be.revertedWithCustomError(batch, "NotOwner");
+    await expect(batch.connect(stranger).send(koda, stranger.address, [1])).to.be.revertedWithCustomError(batch, "NotTokenOwner");
   });
 
   it("stops at once when the approval is taken back", async () => {
@@ -180,13 +188,13 @@ describe("OwnerBatchTransfer", () => {
     expect(receipt!.gasUsed).to.be.lessThan(16_000_000n);
   });
 
-  it("is stopped by the guardian for good: every approval is worthless from then on", async () => {
-    const { owner, friend, stranger, guardian, batch, koda, deed, at } = await setup();
+  it("is stopped by the admin for good: every approval is worthless from then on", async () => {
+    const { owner, friend, stranger, admin, batch, koda, deed, at } = await setup();
     await batch.connect(owner).send(koda, friend.address, [1]);
-    await expect(batch.connect(guardian).stop()).to.emit(batch, "Stopped");
+    await expect(batch.connect(admin).stop()).to.emit(batch, "Stopped");
     expect(await batch.stopped()).to.equal(true);
 
-    for (const caller of [owner, friend, stranger, guardian]) {
+    for (const caller of [owner, friend, stranger, admin]) {
       for (const [nft, ids] of [[koda, [2]], [koda, [2, 3]], [deed, [7]], [koda, []]] as const) {
         await expect(batch.connect(caller).send(nft, stranger.address, [...ids])).to.be.revertedWithCustomError(batch, "ContractStopped");
       }
@@ -194,40 +202,40 @@ describe("OwnerBatchTransfer", () => {
     await koda.connect(owner).setApprovalForAll(at, true);
     await expect(batch.connect(owner).send(koda, friend.address, [2])).to.be.revertedWithCustomError(batch, "ContractStopped");
 
-    await batch.connect(guardian).stop();
+    await batch.connect(admin).stop();
     expect(await batch.stopped()).to.equal(true);
     await koda.connect(owner).transferFrom(owner.address, friend.address, 2);
     expect(await koda.ownerOf(2)).to.equal(friend.address);
   });
 
-  it("gives back a token that was sent to the contract by mistake, also after a stop, and only through the guardian", async () => {
-    const { owner, stranger, guardian, batch, koda, at } = await setup();
+  it("gives back a token that was sent to the contract by mistake, also after a stop, and only through the admin", async () => {
+    const { owner, stranger, admin, batch, koda, at } = await setup();
     for (const id of [1, 2]) await koda.connect(owner).transferFrom(owner.address, at, id);
 
     for (const caller of [owner, stranger]) {
-      await expect(batch.connect(caller).rescue(koda, caller.address, 1)).to.be.revertedWithCustomError(batch, "NotGuardian");
-      await expect(batch.connect(caller).send(koda, caller.address, [1])).to.be.revertedWithCustomError(batch, "NotOwner");
+      await expect(batch.connect(caller).rescue(koda, caller.address, 1)).to.be.revertedWithCustomError(batch, "OwnableUnauthorizedAccount");
+      await expect(batch.connect(caller).send(koda, caller.address, [1])).to.be.revertedWithCustomError(batch, "NotTokenOwner");
     }
-    await expect(batch.connect(guardian).rescue(koda, owner.address, 1)).to.emit(batch, "Rescued").withArgs(await koda.getAddress(), 1, owner.address);
+    await expect(batch.connect(admin).rescue(koda, owner.address, 1)).to.emit(batch, "Rescued").withArgs(await koda.getAddress(), 1, owner.address);
     expect(await koda.ownerOf(1)).to.equal(owner.address);
 
-    await expect(batch.connect(guardian).rescue(koda, ethers.ZeroAddress, 2)).to.be.revertedWithCustomError(batch, "ZeroRecipient");
-    await batch.connect(guardian).stop();
-    await batch.connect(guardian).rescue(koda, owner.address, 2);
+    await expect(batch.connect(admin).rescue(koda, ethers.ZeroAddress, 2)).to.be.revertedWithCustomError(batch, "ZeroRecipient");
+    await batch.connect(admin).stop();
+    await batch.connect(admin).rescue(koda, owner.address, 2);
     expect(await koda.ownerOf(2)).to.equal(owner.address);
   });
 
   it("never lets a rescue touch a token of somebody else, whatever was approved and whatever the collection checks", async () => {
-    const { owner, guardian, batch, koda, deed, at } = await setup();
+    const { owner, admin, batch, koda, deed, at } = await setup();
     const careless = await ethers.deployContract("MockCarelessNFT");
     await careless.mint(owner.address, 5);
     await careless.connect(owner).setApprovalForAll(at, true);
 
     for (const [nft, id] of [[koda, 1], [deed, 7], [careless, 5]] as const) {
-      await expect(batch.connect(guardian).rescue(nft, guardian.address, id)).to.be.revertedWithCustomError(batch, "NotStranded").withArgs(id);
+      await expect(batch.connect(admin).rescue(nft, admin.address, id)).to.be.revertedWithCustomError(batch, "NotStranded").withArgs(id);
     }
-    await batch.connect(guardian).stop();
-    await expect(batch.connect(guardian).rescue(koda, guardian.address, 1)).to.be.revertedWithCustomError(batch, "NotStranded");
+    await batch.connect(admin).stop();
+    await expect(batch.connect(admin).rescue(koda, admin.address, 1)).to.be.revertedWithCustomError(batch, "NotStranded");
     expect(await koda.ownerOf(1)).to.equal(owner.address);
     expect(await careless.ownerOf(5)).to.equal(owner.address);
   });
@@ -241,10 +249,10 @@ describe("OwnerBatchTransfer", () => {
     expect(await koda.balanceOf(friend.address)).to.equal(3);
   });
 
-  it("works with a multisig as guardian", async () => {
-    const { owner, koda } = await setup();
+  it("works with a multisig as admin", async () => {
+    const { owner, admin, koda } = await setup();
     const multisig = await ethers.deployContract("MockMultisig");
-    const batch = await deploy(await multisig.getAddress());
+    const batch = await deployFor(admin, multisig);
     const at = await batch.getAddress();
     await multisig.set(at, false);
     await koda.connect(owner).transferFrom(owner.address, at, 1);
@@ -255,9 +263,9 @@ describe("OwnerBatchTransfer", () => {
   });
 
   it("finishes a running batch when the stop comes in the middle of it, and takes no further one", async () => {
-    const { owner, koda } = await setup();
+    const { owner, admin, koda } = await setup();
     const multisig = await ethers.deployContract("MockMultisig");
-    const batch = await deploy(await multisig.getAddress());
+    const batch = await deployFor(admin, multisig);
     await multisig.set(await batch.getAddress(), true);
     await koda.connect(owner).setApprovalForAll(await batch.getAddress(), true);
     await batch.connect(owner).send(koda, await multisig.getAddress(), [1, 2]);
@@ -326,21 +334,39 @@ describe("OwnerBatchTransfer", () => {
     expect(await koda.ownerOf(1)).to.equal(friend.address);
   });
 
-  it("is stopped by nobody else, and gives the guardian no way to a token of a user", async () => {
-    const { owner, stranger, guardian, batch, koda, at } = await setup();
-    for (const caller of [owner, stranger]) await expect(batch.connect(caller).stop()).to.be.revertedWithCustomError(batch, "NotGuardian");
+  it("is stopped by nobody else, and gives the admin no way to a token of a user", async () => {
+    const { owner, stranger, admin, batch, koda, at } = await setup();
+    for (const caller of [owner, stranger]) await expect(batch.connect(caller).stop()).to.be.revertedWithCustomError(batch, "OwnableUnauthorizedAccount");
     expect(await batch.stopped()).to.equal(false);
-    expect(await batch.guardian()).to.equal(guardian.address);
+    expect(await batch.owner()).to.equal(admin.address);
 
-    await expect(batch.connect(guardian).send(koda, guardian.address, [1])).to.be.revertedWithCustomError(batch, "NotOwner");
-    await expect(koda.connect(guardian).transferFrom(owner.address, guardian.address, 1)).to.be.revertedWithCustomError(koda, "ERC721InsufficientApproval");
+    await expect(batch.connect(admin).send(koda, admin.address, [1])).to.be.revertedWithCustomError(batch, "NotTokenOwner");
+    await expect(koda.connect(admin).transferFrom(owner.address, admin.address, 1)).to.be.revertedWithCustomError(koda, "ERC721InsufficientApproval");
     expect(await koda.isApprovedForAll(owner.address, at)).to.equal(true);
-    await expect(deploy(ethers.ZeroAddress)).to.be.revertedWithCustomError(batch, "ZeroGuardian");
   });
 
-  it("has no function but send, stop and rescue, and no way to run other code, create contracts or destroy itself", async () => {
+  it("belongs to its deployer, and changes hands only when the new admin accepts", async () => {
+    const { owner, stranger, admin, batch, koda } = await setup();
+    await expect(batch.connect(stranger).transferOwnership(stranger.address)).to.be.revertedWithCustomError(batch, "OwnableUnauthorizedAccount");
+    await batch.connect(admin).transferOwnership(stranger.address);
+    await expect(batch.connect(stranger).stop()).to.be.revertedWithCustomError(batch, "OwnableUnauthorizedAccount");
+    await expect(batch.connect(owner).acceptOwnership()).to.be.revertedWithCustomError(batch, "OwnableUnauthorizedAccount");
+    expect(await batch.owner()).to.equal(admin.address);
+
+    await batch.connect(stranger).acceptOwnership();
+    await expect(batch.connect(admin).stop()).to.be.revertedWithCustomError(batch, "OwnableUnauthorizedAccount");
+    await expect(batch.connect(stranger).send(koda, stranger.address, [1])).to.be.revertedWithCustomError(batch, "NotTokenOwner");
+    await expect(batch.connect(stranger).rescue(koda, stranger.address, 1)).to.be.revertedWithCustomError(batch, "NotStranded");
+    await batch.connect(stranger).stop();
+    expect(await batch.stopped()).to.equal(true);
+  });
+
+  it("has no function but send, stop, rescue and the handover, and no way to run other code, create contracts or destroy itself", async () => {
     const { batch, at, owner } = await setup();
-    expect(batch.interface.fragments.filter((f) => f.type === "function").map((f) => f.format()).sort()).to.deep.equal(["guardian()", "rescue(address,address,uint256)", "send(address,address,uint256[])", "stop()", "stopped()", "walletDelegate()"]);
+    expect(batch.interface.fragments.filter((f) => f.type === "function").map((f) => f.format()).sort()).to.deep.equal([
+      "acceptOwnership()", "owner()", "pendingOwner()", "renounceOwnership()", "rescue(address,address,uint256)", "send(address,address,uint256[])",
+      "stop()", "stopped()", "transferOwnership(address)", "walletDelegate()",
+    ]);
 
     const code = ethers.getBytes(await ethers.provider.getCode(at));
     const end = code.length - 2 - ((code[code.length - 2] << 8) | code[code.length - 1]);
@@ -358,7 +384,7 @@ describe("OwnerBatchTransfer", () => {
   it("only ever moves the caller's own tokens, over 1,500 random calls", async () => {
     const users = (await ethers.getSigners()).slice(0, 5);
     const nfts = [await ethers.deployContract("MockNFT"), await ethers.deployContract("MockNFT"), await ethers.deployContract("MockCarelessNFT")];
-    const batch = await deploy(users[0].address);
+    const batch = await deploy(users[0]);
     const at = await batch.getAddress();
     let seed = 20261218;
     const random = (n: number) => {

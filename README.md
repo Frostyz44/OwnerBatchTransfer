@@ -5,9 +5,9 @@ Sends several ERC-721 tokens of the caller, all of one collection, to one addres
 - `send(collection, to, tokenIds)`: all or none. Tokens move from `msg.sender`, who must own them, straight to the recipient.
 - Callers: wallets only (`msg.sender == tx.origin`), without code or with one EIP-7702 delegate fixed at deployment. No contracts.
 - One collection per call: with several, a contract posing as a collection could take a payment in the same transaction.
-- `stop()`: the guardian ends `send()` for good.
-- `rescue(collection, to, tokenId)`: the guardian returns a token that was transferred to this contract by mistake.
-- No orders, no payments, no upgrade, no other admin function.
+- The deployer is the owner and can do two things: `stop()` ends `send()` for good, `rescue(collection, to, tokenId)` returns a token that was transferred to this contract by mistake.
+- The owner never reaches a token of a user. Handing over the ownership takes two steps (OpenZeppelin `Ownable2Step`).
+- No orders, no payments, no upgrade. ETH sent to it is refused.
 
 Planned delegate: MetaMask's `0x63c0c19a282a1b52b07dd5a65b58948a07dae32b`, because ERC721-C List 13 accepts it. If the list ever drops that delegate, this contract has to come off the list too: the validator sees this contract as the caller, not the wallet's delegate.
 

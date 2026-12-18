@@ -41,8 +41,8 @@ const revertData = async (call: Promise<unknown>): Promise<string> => {
   };
 
   async function setup() {
-    const [sender, friend, stranger, guardian] = await ethers.getSigners();
-    const batch = await ethers.deployContract("OwnerBatchTransfer", [guardian.address, METAMASK]);
+    const [sender, friend, stranger, admin] = await ethers.getSigners();
+    const batch = await ethers.deployContract("OwnerBatchTransfer", [METAMASK], admin);
     const at = await batch.getAddress();
     const items = [[KODA, 1613], [KODA, 3511], [EXPANDED, 70958], [OTHERDEED, 1]].map(([collection, tokenId]) => ({ collection: collection as string, tokenId: tokenId as number }));
     for (const { collection, tokenId } of items) {
@@ -52,7 +52,7 @@ const revertData = async (call: Promise<unknown>): Promise<string> => {
       await (nft.connect(sender) as typeof nft).setApprovalForAll(at, true);
       await (nft.connect(sender) as typeof nft).setApprovalForAll(CONDUIT, true);
     }
-    return { sender, friend, stranger, guardian, batch, at };
+    return { sender, friend, stranger, admin, batch, at };
   }
 
   const allow = async (account: string) => {
@@ -83,25 +83,25 @@ const revertData = async (call: Promise<unknown>): Promise<string> => {
   it("once allowed, still moves nothing for a stranger and leaves the OpenSea conduit closed", async () => {
     const { sender, stranger, batch, at } = await setup();
     await allow(at);
-    await expect(batch.connect(stranger).send(KODA, stranger.address, [1613])).to.be.revertedWithCustomError(batch, "NotOwner");
+    await expect(batch.connect(stranger).send(KODA, stranger.address, [1613])).to.be.revertedWithCustomError(batch, "NotTokenOwner");
     const koda = new ethers.Contract(KODA, NFT, await as(CONDUIT));
     expect(await revertData(koda.transferFrom.staticCall(sender.address, stranger.address, 1613))).to.equal(NOT_ALLOWED);
     expect(await ownerOf(KODA, 1613)).to.equal(sender.address);
   });
 
   it("moves nothing any more once it is stopped, although the list still allows it", async () => {
-    const { sender, friend, guardian, batch, at } = await setup();
+    const { sender, friend, admin, batch, at } = await setup();
     await allow(at);
-    await batch.connect(guardian).stop();
+    await batch.connect(admin).stop();
     await expect(batch.connect(sender).send(KODA, friend.address, [1613])).to.be.revertedWithCustomError(batch, "ContractStopped");
   });
 
   it("gives back a Koda that was sent to the contract itself by mistake", async () => {
-    const { sender, friend, guardian, batch, at } = await setup();
+    const { sender, friend, admin, batch, at } = await setup();
     await allow(at);
     await (new ethers.Contract(KODA, NFT, sender)).transferFrom(sender.address, at, 1613);
-    await expect(batch.connect(guardian).rescue(KODA, guardian.address, 3511)).to.be.revertedWithCustomError(batch, "NotStranded");
-    await batch.connect(guardian).rescue(KODA, friend.address, 1613);
+    await expect(batch.connect(admin).rescue(KODA, admin.address, 3511)).to.be.revertedWithCustomError(batch, "NotStranded");
+    await batch.connect(admin).rescue(KODA, friend.address, 1613);
     expect(await ownerOf(KODA, 1613)).to.equal(friend.address);
   });
 

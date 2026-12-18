@@ -62,7 +62,7 @@ contract MockReturningReceiver is IERC721Receiver {
     }
 }
 
-/// @dev Guardian contract like a multisig; can be told to stop the batch contract on receipt.
+/// @dev Owner contract like a multisig; can be told to stop the batch contract on receipt.
 contract MockMultisig is IERC721Receiver {
     OwnerBatchTransfer public batch;
     bool public stopOnReceipt;
@@ -70,6 +70,10 @@ contract MockMultisig is IERC721Receiver {
     function set(OwnerBatchTransfer batch_, bool stopOnReceipt_) external {
         batch = batch_;
         stopOnReceipt = stopOnReceipt_;
+    }
+
+    function accept() external {
+        batch.acceptOwnership();
     }
 
     function stop() external {
